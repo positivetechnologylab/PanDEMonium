@@ -87,19 +87,26 @@ class _RustDecoder:
         """``H @ correction mod 2`` as a uint8 array."""
         return ((self.H @ np.asarray(correction, dtype=np.int64)) & 1).astype(np.uint8)
 
+    def _build_raw(self, **overrides):
+        """Construct an underlying ``relay_bp`` decoder with overridden parameters."""
+        return self._cls(self.H, self.priors, **{**self._kwargs, **overrides})
+
+    def _decode_raw(self, raw_dec, syndrome):
+        s = np.asarray(syndrome, dtype=np.uint8).ravel()
+        if s.size != self.m:
+            raise ValueError(f"syndrome must have length {self.m}, got {s.size}")
+        result = raw_dec.decode_detailed(s)
+        return (np.asarray(result.decoding, dtype=np.uint8),
+                bool(result.success),
+                int(result.iterations))
+
     def decode(self, syndrome):
         """Decode a single syndrome: ``(correction, converged, n_iter)``.
 
         For relay, ``n_iter`` is summed over every leg that ran, as the Rust
         decoder reports it.
         """
-        s = np.asarray(syndrome, dtype=np.uint8).ravel()
-        if s.size != self.m:
-            raise ValueError(f"syndrome must have length {self.m}, got {s.size}")
-        result = self._dec.decode_detailed(s)
-        return (np.asarray(result.decoding, dtype=np.uint8),
-                bool(result.success),
-                int(result.iterations))
+        return self._decode_raw(self._dec, syndrome)
 
 
 class RelayBPRustDecoder(_RustDecoder):

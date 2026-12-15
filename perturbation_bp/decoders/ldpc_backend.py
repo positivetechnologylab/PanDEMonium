@@ -68,6 +68,8 @@ class LdpcBPDecoder:
                 self.H, osd_method="osd_cs", osd_order=self.osd_cs_count, **bp_kwargs
             )
 
+        self._bp_dec = None
+
     def _channel(self, error_priors) -> list[float]:
         priors = np.broadcast_to(np.asarray(error_priors, dtype=float), (self.n,))
         if np.any((priors <= 0) | (priors >= 1)):
@@ -76,13 +78,16 @@ class LdpcBPDecoder:
 
     def set_priors(self, error_priors) -> None:
         """Replace the prior error probabilities in place (reuses the C++ object)."""
-        self._dec.error_channel = self._channel(error_priors)
+        channel = self._channel(error_priors)
+        self._dec.error_channel = channel
+        if self._bp_dec is not None:
+            self._bp_dec.error_channel = channel
 
     def syndrome_of(self, correction) -> np.ndarray:
         """``H @ correction mod 2`` as a uint8 array."""
         return ((self.H @ np.asarray(correction, dtype=np.int64)) & 1).astype(np.uint8)
 
-    def decode(self, syndrome):
+    def decode(self, syndrome, *, max_iter: int | None = None, run_osd: bool = True):
         """Decode a single syndrome: ``(correction, converged, n_iter)``.
 
         ``converged`` reports *BP* convergence (``False`` on an OSD-repaired
@@ -97,5 +102,29 @@ class LdpcBPDecoder:
             raise ValueError(f"syndrome must have length {self.m}, got {s.size}")
         if not s.any():
             return np.zeros(self.n, dtype=np.uint8), True, 1
-        correction = np.asarray(self._dec.decode(s), dtype=np.uint8)
-        return correction, bool(self._dec.converge), int(self._dec.iter)
+
+        limit = self.max_iter if max_iter is None else int(max_iter)
+        if run_osd or self.osd_order < 0:
+            dec = self._dec
+        else:
+            if self._bp_dec is None:
+                self._bp_dec = BpDecoder(
+                    self.H,
+                    error_channel=list(map(float, self._dec.error_channel)),
+                    max_iter=self.max_iter,
+                    bp_method=_BP_METHOD[self.method],
+                    ms_scaling_factor=self.alpha,
+                    schedule="parallel",
+                )
+            dec = self._bp_dec
+
+        if limit == self.max_iter:
+            correction = np.asarray(dec.decode(s), dtype=np.uint8)
+            return correction, bool(dec.converge), int(dec.iter)
+
+        dec.max_iter = limit
+        try:
+            correction = np.asarray(dec.decode(s), dtype=np.uint8)
+            return correction, bool(dec.converge), int(dec.iter)
+        finally:
+            dec.max_iter = self.max_iter

@@ -136,7 +136,7 @@ class BPDecoder:
     # ------------------------------------------------------------------ #
     # Core message passing
     # ------------------------------------------------------------------ #
-    def decode(self, syndrome):
+    def decode(self, syndrome, *, max_iter: int | None = None, run_osd: bool = True):
         """Decode a single syndrome.
 
         Returns
@@ -166,8 +166,9 @@ class BPDecoder:
         correction = np.zeros(self.n, dtype=np.uint8)
         converged = False
         n_iter = 0
+        limit = self.max_iter if max_iter is None else int(max_iter)
 
-        for n_iter in range(1, self.max_iter + 1):
+        for n_iter in range(1, limit + 1):
             if self.method == "sum_product":
                 msg_c2v = self._check_update_sum_product(msg_v2c, chk, chk_sign)
             else:
@@ -183,7 +184,7 @@ class BPDecoder:
             # m_{i->j} = lambda_i + sum_{j' != j} m_{j'->i} = posterior_i - m_{j->i}
             msg_v2c = posterior[bit] - msg_c2v
 
-        if not converged and self.osd_order >= 0:
+        if not converged and run_osd and self.osd_order >= 0:
             correction = self._osd(s, posterior)
 
         return correction, converged, n_iter

@@ -9,7 +9,8 @@ See ``configs/example.toml`` for an annotated example.  The schema::
                       save_shots = true, batch_seconds = 300
     [decoders.<id>]   backend (required) + that backend's constructor parameters
     [[setups]]        name, decoder (required); ensemble_size, perturb_size, seed,
-                      perturb_dist = "uniform", perturb_range = [-1, 1]
+                      perturb_dist = "uniform", perturb_range = [-1, 1],
+                      early_stop = false
 
 A *decoder* says how to decode once; a *setup* is what gets benchmarked -- a
 decoder alone, or that decoder wrapped in a perturbation ensemble.  Every setup
@@ -191,7 +192,7 @@ def parse_setups(cfg: dict, seed: int) -> tuple[dict, list[Setup]]:
     for i, s in enumerate(raw_setups):
         where = f"[[setups]] #{i + 1}"
         unknown = set(s) - {"name", "decoder", "ensemble_size", "perturb_size", "seed",
-                            "perturb_dist", "perturb_range"}
+                            "perturb_dist", "perturb_range", "early_stop"}
         if unknown:
             raise ValueError(f"{where}: unknown key(s) {sorted(unknown)}")
         sname = s.get("name")
@@ -216,8 +217,13 @@ def parse_setups(cfg: dict, seed: int) -> tuple[dict, list[Setup]]:
             dist = _perturb_dist(s, f"{where} ({sname})")
             if dist is not None:
                 ensemble["dist"] = dist
+            early_stop = s.get("early_stop", False)
+            if not isinstance(early_stop, bool):
+                raise ValueError(f"{where} ({sname}): early_stop must be true or false, got {early_stop!r}")
+            if early_stop:
+                ensemble["early_stop"] = True
         else:
-            for key in ("perturb_dist", "perturb_range", "seed"):
+            for key in ("perturb_dist", "perturb_range", "seed", "early_stop"):
                 if key in s:
                     raise ValueError(f"{where} ({sname}): {key} only applies to ensembles")
 
